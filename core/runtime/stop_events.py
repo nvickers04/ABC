@@ -62,6 +62,18 @@ def record_stop_event(
         symbol, reason, pnl_pct,
     )
 
+    # Push to the operator's trade-event stream (watch.py + webhook).
+    try:
+        from core.trade_events import emit_trade_event
+
+        emit_trade_event(
+            "stop_hit",
+            symbol=symbol,
+            details={"reason": reason, "pnl_pct": pnl_pct, "entry_thesis": (entry_thesis or "")[:200]},
+        )
+    except Exception:
+        pass
+
 
 def get_recent_stop_events(*, max_age_seconds: float = 86_400) -> list[dict[str, Any]]:
     """Return recent stop events within max_age."""

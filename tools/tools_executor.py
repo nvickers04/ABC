@@ -2077,6 +2077,32 @@ class ToolExecutor:
                     except Exception:
                         pass
 
+            # Operator trade-event stream: notify on every successful broker mutation
+            # (order placed/filled). Excludes plan_order/enter_option (planning only).
+            if (
+                payload.get("success")
+                and action in _ORDER_ACTIONS
+                and action not in ("plan_order", "enter_option")
+            ):
+                try:
+                    from core.trade_events import emit_trade_event
+
+                    _ev_inner = payload.get("data") if isinstance(payload.get("data"), dict) else payload
+                    emit_trade_event(
+                        "order",
+                        symbol=str((params or {}).get("symbol") or ""),
+                        details={
+                            "action": action,
+                            "quantity": (params or {}).get("quantity"),
+                            "side": (params or {}).get("side"),
+                            "intent": (params or {}).get("intent", "entry"),
+                            "order_id": (_ev_inner or {}).get("order_id"),
+                            "filled": (_ev_inner or {}).get("filled"),
+                        },
+                    )
+                except Exception:
+                    pass
+
             sym = (params or {}).get("symbol") if isinstance(params, dict) else None
             logger.info(
                 "tool_executed",

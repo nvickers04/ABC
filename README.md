@@ -64,7 +64,28 @@ python -m research
 
 # Terminal 2
 python __main__.py --verbose --profit-profile ultra_5x
+
+# Terminal 3 — the operator's seat
+python scripts/watch.py            # live view: book, 5x progress, verdicts, events
 ```
+
+### Operator controls (you always outrank Grok)
+
+```bash
+python scripts/watch.py                  # what is Grok doing right now? (refreshes 5s)
+python scripts/panic.py --status         # control state + trader liveness + book
+python scripts/panic.py --pause          # stop trading; positions + GTC stops stay live
+python scripts/panic.py --resume         # hand control back to Grok
+python scripts/panic.py --flatten        # close everything on next poll, then pause
+python scripts/panic.py --flatten --now  # close everything IMMEDIATELY via direct IBKR
+python scripts/panic.py --kill           # flatten + halt for the day
+```
+
+The trader polls `data/operator_control.json` every cycle and ReAct turn — no
+LLM in the loop. Every order fill, stop hit, and emergency flatten also appends
+to `logs/trade_events.jsonl` and (optionally) POSTs to `TRADE_EVENTS_WEBHOOK_URL`
+(Discord/Slack-compatible payload). The 5x run baseline pins itself to
+`data/run_baseline.json` on first NLV sighting; delete it to start a new run.
 
 ## Entry points (summary)
 

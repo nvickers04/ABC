@@ -35,6 +35,15 @@ def configure_root_logging(
     extra_quiet_loggers: tuple[str, ...] = (),
 ) -> None:
     """Attach stdout + midnight-rotating file handlers to the root logger."""
+    # Windows consoles default to cp1252 — force UTF-8 so arrows/em-dashes in
+    # agent output render instead of mojibake. (Research host already does this.)
+    try:
+        from core.log_context import ensure_utf8_stdio
+
+        ensure_utf8_stdio()
+    except Exception:
+        pass
+
     log_dir = Path("logs")
     log_dir.mkdir(exist_ok=True)
 

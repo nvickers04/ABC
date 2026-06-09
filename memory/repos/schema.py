@@ -306,7 +306,19 @@ def init_db():
     if existing is not None:
         return existing
 
-    raw_conn = psycopg.connect(_resolve_postgres_dsn(), autocommit=False)
+    try:
+        raw_conn = psycopg.connect(_resolve_postgres_dsn(), autocommit=False)
+    except psycopg.OperationalError as exc:
+        # First-run UX: psycopg's raw error is cryptic; tell the operator
+        # exactly how to get a database in one command.
+        raise RuntimeError(
+            "Cannot connect to PostgreSQL (is it running?).\n"
+            f"  Underlying error: {exc}\n"
+            "  Quick start (Docker):\n"
+            "    docker compose -f infra/postgres/docker-compose.yml up -d\n"
+            "  Then set DATABASE_URL in .env (see .env.template) and re-run.\n"
+            "  Full guide: docs/operations/postgres.md"
+        ) from exc
     _apply_database_app_role(raw_conn)
     conn = _CompatConnection(raw_conn)
 

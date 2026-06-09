@@ -233,11 +233,49 @@ class TradingAgent:
         """Delegate to :meth:`SafetyController.check_intraday_drawdown`."""
         return self._safety.check_intraday_drawdown()
 
+    async def _check_operator_control(self) -> Optional[tuple[int, str]]:
+        """Poll the operator control file; return (cooldown, outcome) to short-circuit.
+
+        Returns None when command is ``run`` (normal operation).
+        """
+        try:
+            from core.operator_control import (
+                PAUSE_POLL_SECONDS,
+                acknowledge_flatten,
+                read_control,
+            )
+
+            ctrl = read_control()
+            cmd = ctrl.get("command", "run")
+            if cmd == "run":
+                return None
+            if cmd == "pause":
+                self._last_cycle_summary = f"OPERATOR PAUSE: {ctrl.get('reason', '')}"
+                logger.warning("Operator pause active — skipping cycle (%s)", ctrl.get("reason", ""))
+                return (PAUSE_POLL_SECONDS, "operator_pause")
+            if cmd in ("flatten", "kill"):
+                await self._emergency_flatten(f"OPERATOR {cmd.upper()}: {ctrl.get('reason', '')}")
+                if cmd == "flatten":
+                    # Flatten once, then hold in pause (not halted) until --resume.
+                    self._halted = False
+                    acknowledge_flatten()
+                    return (PAUSE_POLL_SECONDS, "operator_flatten")
+                return (get_loop_config().react_halt_cooldown_seconds, "operator_kill")
+        except Exception as exc:
+            logger.debug("operator control check skipped: %s", exc)
+        return None
+
     async def _emergency_flatten(self, reason: str):
         """EMERGENCY: Flatten all positions and halt for the day."""
         logger.critical("=" * 60)
         logger.critical(f"EMERGENCY FLATTEN: {reason}")
         logger.critical("=" * 60)
+        try:
+            from core.trade_events import emit_trade_event
+
+            emit_trade_event("emergency_flatten", details={"reason": reason})
+        except Exception:
+            pass
         if self.gateway:
             for attempt in range(3):
                 result = await self.gateway.flatten_all()
@@ -386,6 +424,14 @@ class TradingAgent:
         def _ret(cooldown: int, outcome: str) -> int:
             return self._profit_log_and_return(cooldown, outcome, cycle_actions=cycle_actions)
         bind_trader_cycle_context(cycle_id=self._cycle_id)
+
+        # ── Operator control plane (human kill switch — checked before anything) ──
+        # scripts/panic.py writes data/operator_control.json; the human always
+        # outranks Grok. pause = no LLM, no orders; flatten = close everything once.
+        op = await self._check_operator_control()
+        if op is not None:
+            return _ret(*op)
+
         self._last_step = "detect_session"
         self._last_step_ts = time.time()
         logger.info("cycle_step", step="detect_session")
@@ -613,6 +659,13 @@ class TradingAgent:
             if loss_pct is not None:
                 await self._emergency_flatten(f"Daily loss mid-cycle: -{loss_pct:.1f}%")
                 return _ret(lc.react_halt_cooldown_seconds, "daily_loss_mid_cycle")
+
+            # Re-check operator control every turn — panic.py must be able to
+            # interrupt a long ReAct cycle, not just the next one.
+            op = await self._check_operator_control()
+            if op is not None:
+                cooldown, outcome = op
+                return _ret(cooldown, f"{outcome}_mid_cycle")
 
             logger.info(f"Cycle {self._cycle_id} turn {turn}")
 

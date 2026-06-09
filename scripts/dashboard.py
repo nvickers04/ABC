@@ -86,6 +86,7 @@ def _aggregate(entries: list[dict]) -> dict:
     )
     return {
         "session_date": session_date,
+        "_entries": entries,
         "cycles": raw["cycles"],
         "total_cycle_pnl": raw["total_cycle_pnl_usd"],
         "cumulative_pnl": raw["cumulative_realized_pnl_usd"],
@@ -106,12 +107,24 @@ def format_dashboard(agg: dict, *, window_label: str | None = None) -> str:
             "  Run the trader or check logs/profit_cycles_YYYY-MM-DD.json\n"
         )
     title = window_label or f"session {agg['session_date']}"
+    progress_line = ""
+    try:
+        from core.run_progress import compute_run_progress, format_progress_line
+
+        prog = compute_run_progress(agg.get("_entries") or [])
+        progress_line = f"  5x run:           {format_progress_line(prog)}"
+    except Exception:
+        pass
     lines = [
         "=" * 60,
         "  Profitability dashboard",
         "=" * 60,
         f"  Window:           {title}",
         f"  Cycles logged:    {agg['cycles']}",
+    ]
+    if progress_line:
+        lines.append(progress_line)
+    lines += [
         "",
         "  P&L (window)",
         f"    Cycle sum:      ${agg['total_cycle_pnl']:+,.2f}",

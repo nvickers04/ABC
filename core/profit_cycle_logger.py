@@ -87,6 +87,9 @@ class ProfitCycleRecord:
     pnl: CyclePnlMetrics = field(default_factory=CyclePnlMetrics)
     quality: CycleQualityMetrics = field(default_factory=CycleQualityMetrics)
     trade_outcome: CycleTradeOutcome = field(default_factory=CycleTradeOutcome)
+    # Compact open-position snapshot so scripts/watch.py can show the book
+    # without a broker connection of its own.
+    positions: list[dict[str, Any]] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -215,6 +218,32 @@ def _append_postgres(record: ProfitCycleRecord) -> None:
         )
 
 
+def collect_positions_snapshot(agent: Any | None) -> list[dict[str, Any]]:
+    """Compact position list from the gateway's cached portfolio (best-effort)."""
+    if agent is None:
+        return []
+    gw = getattr(agent, "gateway", None)
+    if gw is None:
+        return []
+    out: list[dict[str, Any]] = []
+    try:
+        for item in gw.get_cached_portfolio() or []:
+            qty = float(getattr(item, "position", 0) or 0)
+            if qty == 0:
+                continue
+            out.append({
+                "symbol": str(item.contract.symbol).upper(),
+                "sec_type": str(getattr(item.contract, "secType", "") or ""),
+                "quantity": qty,
+                "avg_cost": round(float(getattr(item, "averageCost", 0) or 0), 4),
+                "market_value": round(float(getattr(item, "marketValue", 0) or 0), 2),
+                "unrealized_pnl": round(float(getattr(item, "unrealizedPNL", 0) or 0), 2),
+            })
+    except Exception as e:
+        logger.debug("positions snapshot skipped: %s", e)
+    return out[:30]
+
+
 def collect_cycle_metrics(agent: Any | None) -> tuple[CyclePnlMetrics, CycleQualityMetrics, CycleTradeOutcome]:
     """Gather P&L, QualityMatrix, and last-tool outcome from a live agent."""
     pnl = CyclePnlMetrics()
@@ -328,6 +357,7 @@ def append_profit_cycle_log(
         pnl=pnl,
         quality=quality,
         trade_outcome=trade,
+        positions=collect_positions_snapshot(agent),
     )
     _append_json(record)
     if _postgres_enabled():

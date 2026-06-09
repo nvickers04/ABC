@@ -45,9 +45,40 @@ async def handle_calculate_size(executor, params: dict) -> Any:
                          f"For bearish views, use long puts or bear put spreads."
             }
 
-    risk_per_trade_pct = float(params.get("risk_per_trade_pct",
-                                             _cv_adjusted_risk(1.5)))
-    max_position_pct = float(params.get("max_position_pct", 20.0))
+    # Default risk lane is the documented 1.5% of net liq. Under ABC+ (ultra_5x)
+    # the profile risk (15%) applies, and Grok conviction ≥ 0.70 unlocks the
+    # high-conviction lane (20%) for the 5x+ target.
+    base_risk = 1.5
+    try:
+        from core.abc_plus import is_abc_plus_active
+        from core.risk_execution_config import get_risk_execution_config
+
+        if is_abc_plus_active():
+            risk_cfg = get_risk_execution_config()
+            base_risk = float(risk_cfg.risk_per_trade_pct or 15.0)
+            conviction = params.get("conviction") or params.get("confidence")
+            if conviction is not None and float(conviction) >= 0.70:
+                base_risk = float(
+                    getattr(risk_cfg, "high_conviction_risk_pct", base_risk)
+                )
+    except Exception:
+        pass
+    allocation_pct = params.get("allocation_pct")
+    if allocation_pct is not None:
+        try:
+            alloc = float(allocation_pct)
+            if alloc > 0:
+                max_position_pct = min(50.0, alloc * 1.2)
+            else:
+                max_position_pct = 20.0
+        except (TypeError, ValueError):
+            max_position_pct = 20.0
+    else:
+        max_position_pct = float(params.get("max_position_pct", 20.0))
+
+    risk_per_trade_pct = float(
+        params.get("risk_per_trade_pct") or _cv_adjusted_risk(base_risk)
+    )
     stop_distance_pct = params.get("stop_distance_pct")
 
     # --- Gather data ---
@@ -84,11 +115,16 @@ async def handle_calculate_size(executor, params: dict) -> Any:
     if stop_distance_pct is not None:
         stop_distance_pct = float(stop_distance_pct)
     elif atr_pct:
-        # 1.5x ATR is standard stop distance
+        # 1.5x ATR is standard stop distance; ABC+ clamps to 5–10% band
         stop_distance_pct = round(min(atr_pct * 1.5, 15.0), 2)
     else:
-        # Fallback: 5% stop distance
         stop_distance_pct = 5.0
+    try:
+        from core.stop_enforcement import clamp_stop_distance_pct
+
+        stop_distance_pct = clamp_stop_distance_pct(stop_distance_pct)
+    except Exception:
+        pass
 
     reasoning = []
 

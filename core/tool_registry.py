@@ -371,7 +371,10 @@ for _n in (
     _CATEGORY_MAP[_n] = "research"
 for _n in ("market_hours", "budget", "economic_calendar"):
     _CATEGORY_MAP[_n] = "knowledge"
-for _n in ("plan_order", "enter_option", "calculate_size", "instrument_selector"):
+for _n in (
+    "plan_order", "enter_option", "calculate_size", "instrument_selector",
+    "screen_watchlist", "allocate_portfolio", "register_grok_pick",
+):
     _CATEGORY_MAP[_n] = "planning"
 for _n in ("account", "positions", "open_orders", "get_position", "refresh_state"):
     _CATEGORY_MAP[_n] = "account"

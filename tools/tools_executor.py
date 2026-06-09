@@ -108,7 +108,12 @@ position_greeks: {symbol?} -> Greeks for all option positions (or filtered by sy
 multi_leg: {type, symbol, legs?=[{strike,right,expiration,side},...], ...} -> generic multi-leg dispatcher (debit_spread, iron_condor, calendar, etc.)
 
 === SIZING ===
-calculate_size: {symbol, side, stop_distance_pct?, risk_per_trade_pct?=1.5, max_position_pct?=20} -> recommended qty + plan_order_params
+calculate_size: {symbol, side, stop_distance_pct?, risk_per_trade_pct?=1.5, max_position_pct?=20, allocation_pct?, conviction?} -> recommended qty + plan_order_params
+
+=== ABC+ UNIVERSE & ALLOCATION (5xUltraAggressive) ===
+screen_watchlist: {top_n?=85, include_briefing?=true} -> broad ~85-name watchlist + Grok picks + briefing candidates for per-cycle screening
+register_grok_pick: {symbol, reason?, catalyst?, confidence?, expires_in_minutes?=480} -> add hot symbol to grok_universe (dynamic trade pool)
+allocate_portfolio: {allocations=[{symbol, weight_pct, side?, stop_distance_pct?, confidence?}], cash_reserve_pct?=10, max_positions?=10, total_exposure_pct?=100, margin_justified?, margin_reason?} -> Grok-controlled % allocation per name
 
 === DISCOVERY ===
 instrument_selector: {symbol?, outlook?='bullish'|'bearish'|'neutral'|'volatile', regime?, iv_dte_min?, iv_dte_max?, iv_strike_pct?} -> available instruments/strategies
@@ -329,13 +334,11 @@ _parse_occ_symbol = _parse_option_symbol
 
 
 def merge_bare_stock_entry_advisory(action: str, params: dict | None, result: Any) -> Any:
-    """Attach ``data_warning`` when a stock market/limit entry bypasses ``plan_order`` context.
+    """Hard-block or warn on naked stock entries without stop context (ABC+ mandatory stops).
 
-    Advisory only — never blocks execution. Disable with env
-    ``DISABLE_BARE_STOCK_ENTRY_ADVISORY=true``.
+    When mandatory stops are enabled, converts successful bare entries into failures.
+    Legacy advisory-only mode: set ``ABC_MANDATORY_STOPS=0``.
     """
-    if os.environ.get("DISABLE_BARE_STOCK_ENTRY_ADVISORY", "").lower() in ("1", "true", "yes"):
-        return result
     if action not in ("market_order", "limit_order"):
         return result
     if not isinstance(result, dict):
@@ -354,21 +357,36 @@ def merge_bare_stock_entry_advisory(action: str, params: dict | None, result: An
     intent = str(params.get("intent") or "entry").lower()
     if intent in ("exit", "close", "trim", "reduce", "rotation", "protect"):
         return result
-    try:
-        from memory import get_pending_order_context
 
-        if get_pending_order_context(sym):
+    from core.stop_enforcement import mandatory_stops_enabled, validate_entry_stop
+
+    if not mandatory_stops_enabled():
+        if os.environ.get("DISABLE_BARE_STOCK_ENTRY_ADVISORY", "").lower() in ("1", "true", "yes"):
             return result
-    except Exception:
-        pass
-    msg = (
-        "Advisory: stock market/limit order without a recent plan_order context for this symbol. "
-        "Prefer plan_order or bracket_order for day-trade entries so size/stop intent is explicit."
-    )
-    out = dict(result)
-    prev = out.get("data_warning")
-    out["data_warning"] = f"{prev}; {msg}" if prev else msg
-    return out
+        try:
+            from memory import get_pending_order_context
+
+            if get_pending_order_context(sym):
+                return result
+        except Exception:
+            pass
+        msg = (
+            "Advisory: stock market/limit order without a recent plan_order context. "
+            "Prefer bracket_order with stop_loss for entries."
+        )
+        out = dict(result)
+        prev = out.get("data_warning")
+        out["data_warning"] = f"{prev}; {msg}" if prev else msg
+        return out
+
+    err = validate_entry_stop(action, params)
+    if err:
+        out = dict(result)
+        out["success"] = False
+        out["error"] = err.get("error", "MANDATORY STOP: bare entry blocked")
+        out["data_warning"] = "ABC+ mandatory stop enforcement"
+        return out
+    return result
 
 
 # Inline order action names (replaces deleted tool_registry dependency)
@@ -396,34 +414,33 @@ _EXIT_ORDER_ACTIONS = {
 
 
 def _allowed_trade_universe() -> set[str]:
-    """Symbols the agent is permitted to OPEN new exposure in.
+    """Symbols permitted for NEW entries — ABC+ Grok-controlled universe.
 
-    = RESEARCH_UNIVERSE  ∪  active attention triggers  ∪  symbols with
-    a current open position.  Closing/rolling existing exposure is
-    always allowed (see ``_EXIT_ORDER_ACTIONS``).
+    = broad watchlist (~85) ∪ grok_universe picks ∪ attention ∪ RESEARCH_UNIVERSE.
+    Grok registers hot names via register_grok_pick; no hard-coded trade lists.
 
-    Fail-soft: on any error returns an empty set, which makes the guard
-    block all NEW entries — the safe default if we can't read the DB.
+    Fail-soft: empty set blocks all new entries (safe default).
     """
+    try:
+        from memory import get_db
+
+        from core.abc_plus import get_trade_universe
+
+        return get_trade_universe(get_db())
+    except Exception:
+        pass
     allowed: set[str] = set()
     try:
-        from research.config import RESEARCH_UNIVERSE
-        allowed.update(s.upper() for s in RESEARCH_UNIVERSE if isinstance(s, str))
-    except Exception:
-        pass
-    try:
-        from core.runtime.focus_universe import get_focus_symbols
-        from memory import get_db
-        from core.memory_config import get_memory_config
+        from core.abc_plus import get_broad_watchlist
 
-        allowed.update(
-            get_focus_symbols(
-                get_db(),
-                limit=get_memory_config().focus_symbols_trade_universe_limit,
-            )
-        )
+        allowed.update(get_broad_watchlist())
     except Exception:
-        pass
+        try:
+            from research.config import RESEARCH_UNIVERSE
+
+            allowed.update(s.upper() for s in RESEARCH_UNIVERSE if isinstance(s, str))
+        except Exception:
+            pass
     return allowed
 
 
@@ -601,18 +618,27 @@ class ToolExecutor:
                      f"For bearish views, use long puts or bear put spreads instead."
         }
 
-    def _check_cash(self, estimated_cost: float):
-        """Block if estimated cost exceeds available cash. Returns error dict or None.
+    def _check_cash(self, estimated_cost: float, *, margin_justified: bool = False):
+        """Block if estimated cost exceeds available buying power. Returns error dict or None.
 
-        CASH-ONLY account: Uses TotalCashValue (actual settled cash).
-        AvailableFunds on IBKR paper includes margin purchasing power,
-        which would allow buying on margin — we MUST NOT do that.
+        CASH-ONLY default: TotalCashValue (actual settled cash).
+        ABC+ margin path: when margin_justified and allow_margin_when_justified,
+        uses net_liquidation as buying power ceiling (Grok must document in WM).
         """
         if not self.gateway:
             return None
-        # ALWAYS use TotalCashValue (actual cash) for cash-only accounts.
-        # AvailableFunds includes margin purchasing power on IBKR paper.
-        cash = self.gateway.cash_value
+        use_margin = False
+        if margin_justified:
+            try:
+                from core.risk_execution_config import get_risk_execution_config
+
+                use_margin = bool(get_risk_execution_config().allow_margin_when_justified)
+            except Exception:
+                use_margin = False
+        if use_margin:
+            cash = float(self.gateway.net_liquidation or 0)
+        else:
+            cash = self.gateway.cash_value
         if cash <= 0:
             # Refresh from account values subscription
             try:
@@ -629,9 +655,10 @@ class ToolExecutor:
                          f"Required: ~${estimated_cost:,.2f}, Available cash: ${cash:,.2f}"
             }
         if estimated_cost > cash:
+            label = "MARGIN (Grok-justified)" if use_margin else "CASH-ONLY"
             return {
-                "error": f"CASH-ONLY: insufficient cash. "
-                         f"Required: ~${estimated_cost:,.2f}, Available cash: ${cash:,.2f}"
+                "error": f"{label}: insufficient buying power. "
+                         f"Required: ~${estimated_cost:,.2f}, Available: ${cash:,.2f}"
             }
         return None
 
@@ -881,7 +908,16 @@ class ToolExecutor:
         stop_rec = None
         if intent not in ("stop", "exit") and price:
             if stop_type == "none":
-                # Agent explicitly says no stop
+                # ABC+ mandatory stops: never allow explicit no-stop on entries
+                from core.stop_enforcement import mandatory_stops_enabled
+                if mandatory_stops_enabled() and intent not in ("stop", "exit"):
+                    return {
+                        "success": False,
+                        "error": (
+                            "MANDATORY STOP: stop_type='none' forbidden on ABC+ entries. "
+                            "Use stop_distance_pct 5–10% + stop_type='trailing' or bracket_order."
+                        ),
+                    }
                 stop_rec = None
             elif stop_type or stop_distance_pct or trail_pct:
                 # Agent provided stop params — build stop from those
@@ -1856,6 +1892,24 @@ class ToolExecutor:
                     raw_json=json.dumps(err),
                 )
 
+            # ── ABC+ mandatory stop gate (non-bypassable) ──
+            try:
+                from core.stop_enforcement import validate_entry_stop
+
+                stop_err = validate_entry_stop(
+                    action,
+                    params if isinstance(params, dict) else {},
+                    simulation=os.getenv("ABC_SIMULATION") == "1",
+                )
+                if stop_err:
+                    self._record_tool_for_quality_matrix(action, params, success=False)
+                    return ToolResult(
+                        action=action, data=stop_err, success=False,
+                        raw_json=json.dumps(stop_err, default=str),
+                    )
+            except Exception as _stop_gate:
+                logger.debug("mandatory stop gate skipped: %s", _stop_gate)
+
             # ── QualityMatrix hard gate ──
             # Delegates to the enriched enforcement APIs in core/quality.
             # This is the authoritative host-level rejection (hard control).
@@ -2005,6 +2059,23 @@ class ToolExecutor:
                     oid = inner.get("order_id")
                     if oid is not None:
                         bind_trade_context(trade_id=str(oid), order_id=oid)
+
+            # ABC+ repersist: a successful new entry after a stop-out means Grok
+            # re-reasoned and chose to repersist — clear the STOP_HIT nag for the symbol.
+            if (
+                payload.get("success")
+                and action in _ORDER_ACTIONS
+                and action not in _EXIT_ORDER_ACTIONS
+            ):
+                _entry_sym = (params or {}).get("symbol")
+                _entry_intent = str((params or {}).get("intent") or "entry").lower()
+                if isinstance(_entry_sym, str) and _entry_sym.strip() and _entry_intent == "entry":
+                    try:
+                        from core.runtime.stop_events import mark_reentry_reviewed
+
+                        mark_reentry_reviewed(_entry_sym)
+                    except Exception:
+                        pass
 
             sym = (params or {}).get("symbol") if isinstance(params, dict) else None
             logger.info(

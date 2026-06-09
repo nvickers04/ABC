@@ -19,6 +19,7 @@ from . import session_state
 from memory.repos.schema import (
     SCHEMA_VERSION,
     _DB_PATH,
+    _apply_schema_migrations,
     get_db,
     get_schema_version,
     init_db,

@@ -148,8 +148,24 @@ async def build_cycle_user_context(
     )
     metrics.guidance_chars = len(guidance)
 
+    abc_plus_block = ""
+    stop_block = ""
+    try:
+        from core.abc_plus import abc_plus_cycle_guidance, is_abc_plus_active
+
+        if is_abc_plus_active():
+            abc_plus_block = abc_plus_cycle_guidance()
+    except Exception:
+        pass
+    try:
+        from core.runtime.stop_events import render_stop_reentry_block
+
+        stop_block = render_stop_reentry_block()
+    except Exception:
+        pass
+
     context = (
-        f"{qm_text}{attn_block}{intu_block}{wm_block}{state_text}"
+        f"{qm_text}{abc_plus_block}{stop_block}{attn_block}{intu_block}{wm_block}{state_text}"
         f"{cost_line}\n"
         f"Time: {et_now.strftime('%Y-%m-%d %H:%M:%S')} ET\n"
         f"{continuity_text}{pre_scan_prompt}{gap_guard_prompt}"

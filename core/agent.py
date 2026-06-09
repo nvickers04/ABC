@@ -151,8 +151,20 @@ class TradingAgent:
         self._pre_scan_date: Optional[str] = None  # Track which day we've pre-scanned
         self._profit_log_prev_realized_pnl: Optional[float] = None
         self._profit_last_tool: dict[str, Any] = {}
+        # ABC+ stop repersist: position snapshot for detecting stop closures between cycles
+        self._prev_positions: dict[str, float] = {}
 
         logger.info("TradingAgent initialized (minimal ReAct mode)")
+        try:
+            from core.abc_plus import is_abc_plus_active
+
+            if is_abc_plus_active():
+                logger.info(
+                    "ABC+ MODE ACTIVE (5xUltraAggressive) — Grok universe control, "
+                    "mandatory stops, persistent knocking"
+                )
+        except Exception:
+            pass
 
     # ── Backward-compat shims for fields moved into SafetyController ──
     @property
@@ -440,6 +452,15 @@ class TradingAgent:
         logger.info("CYCLE %d step=build_state_context", self._cycle_id)
         state_text = await self._build_state_context()
 
+        # ABC+ stop-hit detection: record closures and require re-reasoning next cycle
+        try:
+            from core.runtime.stop_events import detect_stop_closures, snapshot_positions
+
+            await detect_stop_closures(self.gateway, self._prev_positions)
+            self._prev_positions = snapshot_positions(self.gateway)
+        except Exception as _stop_det:
+            logger.debug("ABC+ stop detection skipped: %s", _stop_det)
+
         # Check daily loss
         loss_pct = self._check_daily_loss()
         if loss_pct is not None:
@@ -454,8 +475,9 @@ class TradingAgent:
             )
             return _ret(lc.react_halt_cooldown_seconds, "intraday_drawdown_halt")
 
-        # EOD flatten: close all positions N minutes before market close
-        if self._current_session == "regular":
+        # EOD flatten: disabled in ABC+ (overnight holds OK for 5x+ fun project)
+        _risk_eod = get_risk_execution_config()
+        if getattr(_risk_eod, "eod_flatten_enabled", True) and self._current_session == "regular":
             try:
                 _info_eod = _mh.get_session_info()
                 mins_to_close = _info_eod.get("minutes_to_close")
@@ -467,7 +489,6 @@ class TradingAgent:
                     await self._emergency_flatten(
                         f"EOD flatten: {mins_to_close} min to close"
                     )
-                    # Don't halt — just flatten and continue (postmarket may follow)
                     self._halted = False
                     return _ret(CYCLE_SLEEP_SECONDS, "eod_flatten")
             except Exception:
@@ -701,6 +722,16 @@ class TradingAgent:
                             cooldown = lc.clamp_cooldown(cooldown)
                         except (TypeError, ValueError):
                             cooldown = CYCLE_SLEEP_SECONDS
+                        # ABC+ persistent knocking: clamp to 1–5 min market / 15 min overnight
+                        try:
+                            from core.abc_plus import is_abc_plus_active, knocking_cooldown_seconds
+
+                            if is_abc_plus_active():
+                                cooldown = knocking_cooldown_seconds(
+                                    self._current_session, agent_cooldown=cooldown,
+                                )
+                        except Exception:
+                            pass
                         wait_reason = str(action_data.get('wait_reason', '') or '').strip()[
                             : lc.react_wait_reason_max_chars
                         ]

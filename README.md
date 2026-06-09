@@ -44,6 +44,28 @@ Grok (ReAct Brain)  →  Tools (thin wrappers)  →  IBKR Execution
 
 **Documentation:** [docs/README.md](docs/README.md) · [Entry points](docs/entry-points.md) · [Code layout](docs/codebase-layout.md) · [Simulation & optimization](docs/simulation-and-optimization.md)
 
+## ABC+ — 5xUltraAggressive mode (fun autonomous 5x+ project)
+
+Set `PROFIT_PROFILE=ultra_5x` (aliases: `5xUltraAggressive`, `abc_plus`) for the full ABC+ refactor:
+
+- **Grok universe control** — `screen_watchlist` (~85 high-beta names), `register_grok_pick`, dynamic screening every cycle
+- **Grok allocation** — `allocate_portfolio` sets exact % per name, total exposure, pyramiding
+- **Persistent knocking** — 1–5 min cycles (market hours), 15 min overnight; always hunting setups
+- **Ultra-aggressive risk** — 10–20% per high-conviction bet, options leverage, 30% daily loss cap
+- **Mandatory stops** — hard stop 5–10% + trailing; host blocks bare entries; stop repersist discipline
+
+```bash
+# .env
+PROFIT_PROFILE=ultra_5x
+TRADING_MODE=aggressive_paper
+
+# Terminal 1
+python -m research
+
+# Terminal 2
+python __main__.py --verbose --profit-profile ultra_5x
+```
+
 ## Entry points (summary)
 
 | Role | Production command | Code |

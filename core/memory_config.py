@@ -51,6 +51,10 @@ _WM_SECTIONS_DEFAULT: tuple[str, ...] = (
     "watching_for",
     "regime_notes",
     "lessons_today",
+    # ABC+ Grok-controlled universe, allocation, and stop repersist discipline
+    "grok_universe",
+    "allocation_plan",
+    "stop_events",
 )
 
 _SECTION_CAPS_DEFAULT: dict[str, int] = {
@@ -59,6 +63,9 @@ _SECTION_CAPS_DEFAULT: dict[str, int] = {
     "watching_for": 10,
     "regime_notes": 5,
     "lessons_today": 8,
+    "grok_universe": 20,
+    "allocation_plan": 5,
+    "stop_events": 10,
 }
 
 _SECTION_DEFAULT_EXPIRY_DEFAULT: dict[str, str | int] = {
@@ -67,6 +74,9 @@ _SECTION_DEFAULT_EXPIRY_DEFAULT: dict[str, str | int] = {
     "watching_for": 60,
     "regime_notes": "EOD",
     "lessons_today": "EOD",
+    "grok_universe": 480,
+    "allocation_plan": 120,
+    "stop_events": 240,
 }
 
 _DEFAULT_SECTION_SCORES_DEFAULT: dict[str, dict[str, Any]] = {
@@ -75,6 +85,11 @@ _DEFAULT_SECTION_SCORES_DEFAULT: dict[str, dict[str, Any]] = {
     "watching_for": {"score": 0.78, "last_updated": None, "sample_size": 0},
     "regime_notes": {"score": 0.75, "last_updated": None, "sample_size": 0},
     "recent_verdicts": {"score": 0.85, "last_updated": None, "sample_size": 0},
+    # ABC+ sections: universe picks and allocation plans are Grok's own decisions
+    # (high trust); stop_events are host-recorded facts (highest trust).
+    "grok_universe": {"score": 0.80, "last_updated": None, "sample_size": 0},
+    "allocation_plan": {"score": 0.85, "last_updated": None, "sample_size": 0},
+    "stop_events": {"score": 0.95, "last_updated": None, "sample_size": 0},
 }
 
 

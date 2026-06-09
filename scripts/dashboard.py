@@ -125,6 +125,7 @@ def format_dashboard(agg: dict, *, window_label: str | None = None) -> str:
         f"  exec={float(agg['quality'].get('execution_quality', 0)):.2f}",
         "",
         "  Top ProfitConfig profiles (by cumulative realized P&L)",
+        "  ABC+ tip: PROFIT_PROFILE=ultra_5x for 5xUltraAggressive Grok universe + allocation mode",
     ]
     if agg["top_profiles"]:
         for i, (prof, stats) in enumerate(agg["top_profiles"], 1):

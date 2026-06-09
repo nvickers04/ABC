@@ -200,6 +200,40 @@ class RiskExecutionConfig(BaseSettings):
         validation_alias=AliasChoices("CASH_ONLY"),
         description="Profitability: block margin/short stock paths in executor.",
     )
+    # ABC+ / 5xUltraAggressive: Grok may justify margin via margin_justified on orders
+    allow_margin_when_justified: bool = Field(
+        default=False,
+        validation_alias=AliasChoices("ALLOW_MARGIN_WHEN_JUSTIFIED"),
+        description="Profitability: ABC+ allows margin when Grok sets margin_justified=true.",
+    )
+    eod_flatten_enabled: bool = Field(
+        default=True,
+        validation_alias=AliasChoices("EOD_FLATTEN_ENABLED"),
+        description="Profitability: when False (ABC+), overnight holds allowed — no EOD flatten.",
+    )
+    mandatory_stops_enabled: bool = Field(
+        default=True,
+        validation_alias=AliasChoices("ABC_MANDATORY_STOPS"),
+        description="Profitability: block bare entries without hard+trailing stop protection.",
+    )
+    mandatory_stop_min_pct: float = Field(
+        default=5.0,
+        ge=1.0,
+        le=25.0,
+        description="Profitability: ABC+ minimum hard stop distance % below entry.",
+    )
+    mandatory_stop_max_pct: float = Field(
+        default=10.0,
+        ge=2.0,
+        le=30.0,
+        description="Profitability: ABC+ maximum hard stop distance % below entry.",
+    )
+    high_conviction_risk_pct: float = Field(
+        default=20.0,
+        ge=1.0,
+        le=50.0,
+        description="Profitability: ABC+ risk % per bet when Grok confidence ≥ floor.",
+    )
     ibkr_quotes_enabled: bool = Field(
         default=False,
         validation_alias=AliasChoices("IBKR_QUOTES_ENABLED"),
@@ -314,7 +348,15 @@ class RiskExecutionConfig(BaseSettings):
             return True
         return _parse_bool(v, default=True)
 
-    @field_validator("cash_only", "paper_mode_legacy", "ibkr_quotes_enabled", mode="before")
+    @field_validator(
+        "cash_only",
+        "paper_mode_legacy",
+        "ibkr_quotes_enabled",
+        "allow_margin_when_justified",
+        "eod_flatten_enabled",
+        "mandatory_stops_enabled",
+        mode="before",
+    )
     @classmethod
     def _bool_flags(cls, v: Any) -> bool:
         if v is None:

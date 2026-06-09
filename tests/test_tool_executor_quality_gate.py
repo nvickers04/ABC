@@ -59,7 +59,11 @@ async def test_execute_scales_quantity_before_dispatch(monkeypatch):
     m.force_conservative_reasoning = True
 
     executor = _minimal_executor()
-    params = {"symbol": "AAPL", "side": "BUY", "quantity": 100, "intent": "entry"}
+    # ABC+ mandatory stops: entries must declare stop protection to pass the host gate.
+    params = {
+        "symbol": "AAPL", "side": "BUY", "quantity": 100, "intent": "entry",
+        "stop_distance_pct": 7.0, "stop_type": "trailing",
+    }
 
     result = await executor.execute("market_order", params)
 

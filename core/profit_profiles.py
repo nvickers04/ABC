@@ -16,11 +16,19 @@ from core.prompt_config import PromptConfig
 from core.risk_execution_config import RiskExecutionConfig
 from core.tool_registry import ToolRegistry
 
-ProfitProfile = Literal["conservative", "balanced", "aggressive"]
+ProfitProfile = Literal["conservative", "balanced", "aggressive", "ultra_5x"]
 
 PROFIT_PROFILE_ENV = "PROFIT_PROFILE"
 
-VALID_PROFILES: frozenset[str] = frozenset({"conservative", "balanced", "aggressive"})
+VALID_PROFILES: frozenset[str] = frozenset({
+    "conservative", "balanced", "aggressive", "ultra_5x",
+})
+
+_PROFILE_ALIASES: dict[str, str] = {
+    "5xultraaggressive": "ultra_5x",
+    "5x_ultra_aggressive": "ultra_5x",
+    "abc_plus": "ultra_5x",
+}
 
 _PROFILE_NOTES: dict[str, str] = {
     "conservative": (
@@ -32,6 +40,11 @@ _PROFILE_NOTES: dict[str, str] = {
         "Edge seeking: higher spend caps, looser gates, richer context, research tools favored "
         "(still bounded by safety rails)."
     ),
+    "ultra_5x": (
+        "ABC+ / 5xUltraAggressive: Grok-controlled universe & allocation, 10–20% risk per "
+        "high-conviction bet, options leverage, 30% daily loss cap, mandatory stops + "
+        "persistent knocking (1–5 min market / 15 min overnight). Fun 5x+ autonomous mode."
+    ),
 }
 
 M = TypeVar("M", bound=BaseModel)
@@ -40,6 +53,7 @@ M = TypeVar("M", bound=BaseModel)
 def normalize_profit_profile(profile: str) -> ProfitProfile | str:
     """Return a validated built-in or evolved profile name."""
     key = str(profile or "balanced").strip().lower()
+    key = _PROFILE_ALIASES.get(key, key)
     if key in load_evolved_profile_registry():
         return key
     if key not in VALID_PROFILES:
@@ -80,6 +94,25 @@ RISK_PROFILE_PATCHES: dict[ProfitProfile, dict[str, Any]] = {
         "max_daily_llm_completion_tokens": 100_000,
         "max_daily_llm_reasoning_tokens": 160_000,
     },
+    # ABC+ / 5xUltraAggressive — fun autonomous 5x+ target
+    "ultra_5x": {
+        "max_daily_loss_pct": 30.0,
+        "intraday_drawdown_pct": 12.0,
+        "max_daily_llm_cost": 12.0,
+        "max_daily_multi_agent_research_usd": 2.5,
+        "multi_agent_research_enabled": True,
+        "cycle_sleep_seconds": 60,
+        "researcher_daily_token_cap": 200_000,
+        "max_daily_llm_completion_tokens": 120_000,
+        "max_daily_llm_reasoning_tokens": 200_000,
+        "risk_per_trade_pct": 15.0,
+        "high_conviction_risk_pct": 20.0,
+        "eod_flatten_enabled": False,
+        "allow_margin_when_justified": True,
+        "mandatory_stops_enabled": True,
+        "mandatory_stop_min_pct": 5.0,
+        "mandatory_stop_max_pct": 10.0,
+    },
 }
 
 # ── Agent loop ────────────────────────────────────────────────────────────────
@@ -115,6 +148,26 @@ LOOP_PROFILE_PATCHES: dict[ProfitProfile, dict[str, Any]] = {
         "entry_scale_conservative": 0.75,
         "llm_tokens_limited_cap": 6500,
         "llm_tokens_degraded_cap": 4000,
+    },
+    "ultra_5x": {
+        "react_max_turns_per_cycle": 0,
+        "react_max_consecutive_tool_failures": 10,
+        "react_max_failures_per_cycle": 15,
+        "react_tool_feedback_max_chars": 7000,
+        "react_playbook_max_chars": 1800,
+        "gap_guard_spy_move_pct": 3.0,
+        "gap_guard_delay_minutes": 8,
+        "min_rm_for_new_risk": 0.45,
+        "limited_posture_rm_cap": 0.90,
+        "minimal_posture_rm_cap": 0.65,
+        "entry_scale_conservative": 0.90,
+        "llm_tokens_limited_cap": 8000,
+        "llm_tokens_degraded_cap": 5000,
+        "scheduler_after_hours_sleep_seconds": 900,
+        "scheduler_after_hours_threshold_hour": 24,
+        "knocking_min_cooldown_seconds": 60,
+        "knocking_max_cooldown_seconds": 300,
+        "knocking_overnight_cooldown_seconds": 900,
     },
 }
 
@@ -154,6 +207,23 @@ MEMORY_PROFILE_PATCHES: dict[ProfitProfile, dict[str, Any]] = {
         "legacy_risk_multiplier_degraded": 0.55,
         "legacy_risk_multiplier_limited": 0.75,
     },
+    "ultra_5x": {
+        "cycle_wm_max_chars": 4000,
+        "cycle_attention_max_chars": 2000,
+        "cycle_intuition_top_n": 8,
+        "wm_render_cycle_max_entries": 6,
+        "multi_agent_research_ttl_seconds": 10800,
+        "research_ttl_ticker_seconds": 3600,
+        "scorer_tier1_universe_size": 85,
+        "scorer_deep_scan_top_n": 15,
+        "scorer_trade_rec_top_n": 10,
+        "combiner_ir_gate_min": 0.03,
+        "combiner_category_weight_cap": 0.50,
+        "template_evolution_cooldown_market_hours": 900,
+        "legacy_risk_multiplier_degraded": 0.70,
+        "legacy_risk_multiplier_limited": 0.90,
+        "focus_symbols_trade_universe_limit": 64,
+    },
 }
 
 PROMPT_PROFILE_PATCHES: dict[ProfitProfile, dict[str, Any]] = {
@@ -176,6 +246,16 @@ PROMPT_PROFILE_PATCHES: dict[ProfitProfile, dict[str, Any]] = {
         "idle_cash_slack_pct": 40.0,
         "symbol_exec_poor_threshold": 0.30,
     },
+    "ultra_5x": {
+        "llm_max_tokens": 12288,
+        "llm_temperature": 0.08,
+        "min_rr_paper": 1.2,
+        "min_rr_aggressive_paper": 1.0,
+        "min_rr_live": 1.5,
+        "high_conviction_confidence_floor": 0.55,
+        "idle_cash_slack_pct": 15.0,
+        "symbol_exec_poor_threshold": 0.25,
+    },
 }
 
 # Tool weight multipliers (applied on top of registry defaults).
@@ -197,12 +277,26 @@ TOOL_WEIGHT_SCALE: dict[ProfitProfile, dict[str, float]] = {
         "briefing": 1.05,
         "calculate_size": 1.0,
     },
+    "ultra_5x": {
+        "screen_watchlist": 2.0,
+        "allocate_portfolio": 2.2,
+        "register_grok_pick": 1.8,
+        "research": 1.5,
+        "bracket_order": 1.6,
+        "plan_order": 1.5,
+        "calculate_size": 1.4,
+        "buy_option": 1.35,
+        "vertical_spread": 1.3,
+        "briefing": 1.1,
+        "chart_intraday": 1.15,
+    },
 }
 
 TOOL_DISABLE: dict[ProfitProfile, tuple[str, ...]] = {
     "conservative": (),
     "balanced": (),
     "aggressive": (),
+    "ultra_5x": (),
 }
 
 

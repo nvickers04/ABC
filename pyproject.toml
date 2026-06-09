@@ -95,6 +95,8 @@ disable = [
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
+# tests/ holds shared helpers (quality_test_support, fakes/) imported flat by test modules
+pythonpath = ["tests"]
 filterwarnings = [
     "ignore::DeprecationWarning",
 ]

@@ -26,6 +26,7 @@ def attach_all_handlers(registry: ToolRegistry) -> None:
     from tools.tools_research import register_handlers as reg_research
     from tools.tools_signal_breakdown import register_handlers as reg_signal
     from tools.tools_sizing import register_handlers as reg_sizing
+    from tools.tools_allocation import register_handlers as reg_allocation
     from tools.tools_stats import register_handlers as reg_stats
     from tools.tools_working_memory import register_handlers as reg_wm
 
@@ -35,6 +36,7 @@ def attach_all_handlers(registry: ToolRegistry) -> None:
     reg_options(registry)
     reg_stats(registry)
     reg_sizing(registry)
+    reg_allocation(registry)
     reg_instruments(registry)
     reg_multiagent(registry)
     reg_wm(registry)

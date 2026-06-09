@@ -2,35 +2,28 @@
 Research Configuration — Universe, timing, signal combination, and option schemas.
 """
 
-# ── Diversified optionable universe ─────────────────────────────
-# 25 names spread across sectors/factors so cross-sectional signals
-# (sector_momentum, beta_adjusted_momentum, relative_strength_market,
-# dividend_carry, etc.) have structure to work with. All liquid,
-# all optionable, tight spreads, ADV >>1M shares.
-RESEARCH_UNIVERSE = [
-    # Mega-cap tech / AI (different regime drivers than small-cap growth)
-    "NVDA", "META", "AMD", "AVGO",
-    # High-growth software (kept from prior list)
-    "CRWD", "NET", "PLTR", "APP",
-    # Fintech
-    "SOFI", "HOOD",
-    # Consumer discretionary growth
-    "DKNG", "CAVA",
-    # Healthcare (defensive + biotech beta)
-    "LLY", "UNH", "GILD",
-    # Energy (commodity/rates reaction)
-    "XOM", "OXY",
-    # Traditional financials (rate-sensitive, pays divs)
-    "JPM", "GS",
-    # Industrials / transports (cyclical)
-    "CAT", "UPS",
-    # Staples (defensive, pays divs)
-    "COST", "WMT",
-    # Materials / commodities
-    "FCX",
-    # China / EM proxy (USD reaction)
-    "BABA",
-]
+# ── ABC+ broad watchlist (research + Grok screening pool) ───────
+# ~85 liquid high-beta AI/tech/semicon/EV/momentum names. Grok screens this
+# every cycle and may add hot picks via grok_universe WM — not a hard trade list.
+# Import canonical list from core.abc_plus; RESEARCH_UNIVERSE mirrors it for
+# backward compatibility with scorer, simulation, and research host.
+def _load_research_universe() -> list[str]:
+    try:
+        from core.abc_plus import get_broad_watchlist
+
+        return get_broad_watchlist()
+    except Exception:
+        pass
+    # Fallback if abc_plus unavailable at import time
+    return [
+        "NVDA", "META", "AMD", "AVGO", "MU", "TSLA", "SMCI", "ARM",
+        "CRWD", "NET", "PLTR", "APP", "SOFI", "HOOD", "DKNG", "CAVA",
+        "LLY", "UNH", "GILD", "XOM", "OXY", "JPM", "GS", "CAT", "UPS",
+        "COST", "WMT", "FCX", "BABA",
+    ]
+
+
+RESEARCH_UNIVERSE: list[str] = _load_research_universe()
 
 # ── Evaluation ──────────────────────────────────────────────────
 FORCE_EXIT_MINUTE = 955         # 15:55 ET — force exit 5 min before close (minute of day)
@@ -48,9 +41,9 @@ TEMPLATE_EVOLUTION_TRAIN_PCT = 0.70
 TEMPLATE_EVOLUTION_MIN_TRADES = 30
 
 # Tiered scoring (profile-aware via __getattr__)
-TIER1_UNIVERSE_SIZE = 25
-DEEP_SCAN_TOP_N = 10
-TRADE_REC_TOP_N = 5
+TIER1_UNIVERSE_SIZE = 85
+DEEP_SCAN_TOP_N = 15
+TRADE_REC_TOP_N = 10
 
 # Template evolution scheduling (profile-aware via __getattr__)
 EVOLUTION_COOLDOWN_MARKET_HOURS = 1800

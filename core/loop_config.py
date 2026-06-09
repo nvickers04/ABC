@@ -177,6 +177,19 @@ class LoopConfig(BaseModel):
         default=30,
         description="Profitability: backoff after unhandled cycle exception before retry.",
     )
+    # ABC+ knocking cadence floors/ceilings (agent done cooldown clamped to these)
+    knocking_min_cooldown_seconds: int = Field(
+        default=60,
+        description="Profitability: ABC+ min seconds between cycles during market hours.",
+    )
+    knocking_max_cooldown_seconds: int = Field(
+        default=300,
+        description="Profitability: ABC+ max seconds between cycles during market hours.",
+    )
+    knocking_overnight_cooldown_seconds: int = Field(
+        default=900,
+        description="Profitability: ABC+ 15-min overnight knocking interval.",
+    )
 
     # ── Cycle helpers (gap guard — core.runtime.cycle) ────────────────────────
     gap_guard_spy_move_pct: float = Field(

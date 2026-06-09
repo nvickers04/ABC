@@ -76,8 +76,42 @@ def build_daily_profile_rows(entries: list[dict[str, Any]]) -> list[dict[str, An
     return rows
 
 
+def build_nlv_timeseries(entries: list[dict[str, Any]]) -> dict[str, list[Any]]:
+    """Net-liquidation curve over entry timestamps (skips cycles without NLV)."""
+    out: dict[str, list[Any]] = {"ts": [], "nlv": []}
+    for e in sorted(entries, key=lambda e: str(e.get("ts") or "")):
+        nlv = (e.get("pnl") or {}).get("net_liquidation")
+        if isinstance(nlv, (int, float)) and nlv > 0:
+            out["ts"].append(str(e.get("ts") or ""))
+            out["nlv"].append(round(float(nlv), 2))
+    return out
+
+
 def _fmt_money(v: float) -> str:
     return f"${v:+,.2f}"
+
+
+def _hero_5x(progress: dict[str, Any] | None) -> str:
+    """Big 5x-run progress banner with a progress bar."""
+    if not progress:
+        return ""
+    mult = float(progress.get("multiple", 0))
+    target = float(progress.get("target_multiple", 5))
+    pct = float(progress.get("pct_to_target") or 0)
+    days = progress.get("days_elapsed")
+    days_s = f" · day {days}" if days is not None else ""
+    return f"""
+  <section class="hero">
+    <h2>{target:.0f}x run</h2>
+    <div class="hero-row">
+      <div class="hero-mult">{mult:.2f}x</div>
+      <div class="hero-detail">
+        ${float(progress['current_nlv']):,.0f} from ${float(progress['baseline_nlv']):,.0f}
+        · {pct:.1f}% of the way{days_s}
+      </div>
+    </div>
+    <div class="bar"><div class="bar-fill" style="width:{max(0.0, min(100.0, pct)):.1f}%"></div></div>
+  </section>"""
 
 
 def _summary_cards(agg: dict[str, Any]) -> str:
@@ -166,17 +200,29 @@ def render_html_report(
     agg = aggregate_entries(entries)
     ts_data = build_profile_timeseries(entries)
     daily_rows = build_daily_profile_rows(entries)
+    nlv_series = build_nlv_timeseries(entries)
     generated = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     q = agg.get("last_quality") or {}
+
+    progress: dict[str, Any] | None = None
+    try:
+        from core.run_progress import compute_run_progress
+
+        progress = compute_run_progress(entries)
+    except Exception:
+        progress = None
 
     plot_payload = {
         "profiles": ts_data["profiles"],
         "by_profile": ts_data["by_profile"],
         "scatter": ts_data["scatter"],
         "daily": daily_rows,
+        "nlv": nlv_series,
+        "progress": progress,
     }
     plot_json = json.dumps(plot_payload, default=str)
     cards_html = _summary_cards(agg)
+    hero_html = _hero_5x(progress)
 
     return f"""<!DOCTYPE html>
 <html lang="en">
@@ -243,11 +289,25 @@ def render_html_report(
     .chart {{ width: 100%; min-height: 320px; }}
     .muted {{ color: var(--muted); }}
     .quality {{ font-size: 0.9rem; margin-top: 0.75rem; }}
+    .hero {{ border: 1px solid #2d3a4f; }}
+    .hero-row {{ display: flex; align-items: baseline; gap: 1rem; flex-wrap: wrap; }}
+    .hero-mult {{ font-size: 2.4rem; font-weight: 700; color: var(--accent); }}
+    .hero-detail {{ color: var(--muted); }}
+    .bar {{
+      height: 10px; border-radius: 5px; background: #243044;
+      margin-top: 0.75rem; overflow: hidden;
+    }}
+    .bar-fill {{
+      height: 100%; border-radius: 5px;
+      background: linear-gradient(90deg, #3d9cf5, #34d399);
+    }}
   </style>
 </head>
 <body>
   <h1>{html.escape(title)}</h1>
   <p class="sub">Window: {html.escape(window_label)} · Generated {html.escape(generated)} · {len(entries)} entries</p>
+
+{hero_html}
 
   <section>
     <h2>Summary</h2>
@@ -255,6 +315,11 @@ def render_html_report(
     <p class="quality">Last quality: <strong>{html.escape(str(q.get('overall_quality', '?')))}</strong>
       · risk multiplier {float(q.get('risk_multiplier', 0)):.2f}
       · execution {float(q.get('execution_quality', 0)):.2f}</p>
+  </section>
+
+  <section>
+    <h2>Equity curve (net liquidation)</h2>
+    <div id="chart_nlv" class="chart"></div>
   </section>
 
   <section>
@@ -293,6 +358,36 @@ def render_html_report(
       xaxis: {{ gridcolor: '#2d3a4f' }},
       yaxis: {{ gridcolor: '#2d3a4f', tickprefix: '$' }},
     }};
+
+    if (DATA.nlv && DATA.nlv.ts.length) {{
+      const nlvTraces = [{{
+        type: 'scatter', mode: 'lines', name: 'NLV',
+        x: DATA.nlv.ts, y: DATA.nlv.nlv,
+        line: {{ color: '#34d399', width: 2 }},
+        fill: 'tozeroy', fillcolor: 'rgba(52,211,153,0.08)',
+      }}];
+      const nlvLayout = {{
+        ...layoutBase,
+        title: 'Net liquidation over time',
+        yaxis: {{ ...layoutBase.yaxis, title: 'USD' }},
+      }};
+      if (DATA.progress) {{
+        const tgt = DATA.progress.baseline_nlv * DATA.progress.target_multiple;
+        nlvLayout.shapes = [{{
+          type: 'line', xref: 'paper', x0: 0, x1: 1, y0: tgt, y1: tgt,
+          line: {{ color: '#f59e0b', dash: 'dash', width: 1.5 }},
+        }}];
+        nlvLayout.annotations = [{{
+          xref: 'paper', x: 1, y: tgt, xanchor: 'right', yanchor: 'bottom',
+          text: DATA.progress.target_multiple + 'x target', showarrow: false,
+          font: {{ color: '#f59e0b', size: 11 }},
+        }}];
+      }}
+      Plotly.newPlot('chart_nlv', nlvTraces, nlvLayout, {{ responsive: true }});
+    }} else {{
+      document.getElementById('chart_nlv').innerHTML =
+        "<p class='muted'>No net-liquidation data recorded yet.</p>";
+    }}
 
     const cumTraces = DATA.profiles.map((p) => ({{
       type: 'scatter',

@@ -138,6 +138,8 @@ Typical local loop: terminal 1 â†’ `python -m research --verbose`; terminal 2 â†
 
 | Script | Purpose |
 |--------|---------|
+| `python scripts/watch.py` | Live operator view: book, 5x progress, cycle verdicts, stop hits, spend (local artifacts only) |
+| `python scripts/panic.py --status` | Operator kill switch: `--pause` / `--resume` / `--flatten [--now]` / `--kill` (no LLM) |
 | `python scripts/health.py researcher` | Postgres, heartbeat, token cap, MDA, scoring/evolution (exit 0/1/2) |
 | `python scripts/health.py trader` | Same + operating mode; optional `--ibkr-client-id` for TWS probe |
 | `python scripts/health.py` | Both sections |

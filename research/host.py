@@ -96,8 +96,9 @@ def main() -> None:
     research_settings = sync_research_host_from_profit_config(publish_heartbeat=True)
 
     if getattr(args, "config_summary", False):
-        from core.log_context import ensure_utf8_stdio
-
+        # NOTE: do not re-import ensure_utf8_stdio here — a local import would
+        # shadow the module-level name and make line "ensure_utf8_stdio()" on
+        # the normal path below raise UnboundLocalError at host startup.
         ensure_utf8_stdio()
         profit.summary()
         return

@@ -47,6 +47,45 @@ def _isolated_db(tmp_path, monkeypatch):
         pass
 
 
+@pytest.fixture(autouse=True)
+def _isolated_profit_profile():
+    """Reset active-profile state between tests.
+
+    Two pollution vectors caused order-dependent failures across the suite:
+    - ``core.profit_config_state._active_profile_label`` (ContextVar) is set
+      by profile/simulation tests and never cleared, and
+    - production code (e.g. ``execute_profile_rollback``) mutates
+      ``os.environ["PROFIT_PROFILE"]`` directly, escaping monkeypatch.
+
+    Start every test with a clean label and restore the env var afterwards.
+    """
+    import os
+
+    from core.profit_config_state import set_active_profile_label
+
+    def _reset() -> None:
+        set_active_profile_label(None)
+        # A/B test activation flips ContextVars that suppress e.g. the
+        # profile rollback guard — clear them too (same pollution class).
+        try:
+            from core import profile_ab_test as _ab
+
+            _ab._ab_active.set(False)
+            _ab._ab_log_meta.set(None)
+        except Exception:
+            pass
+
+    # Pop (not preserve) at start: production code mutates os.environ directly
+    # (activate_ab_profile, execute_profile_rollback, parametrized snapshot
+    # tests), so "restore previous" would just perpetuate the leak. Every test
+    # starts from the balanced default unless it sets the profile itself.
+    os.environ.pop("PROFIT_PROFILE", None)
+    _reset()
+    yield
+    _reset()
+    os.environ.pop("PROFIT_PROFILE", None)
+
+
 @pytest.fixture
 def db():
     """Return the test DB connection."""

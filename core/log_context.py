@@ -91,6 +91,11 @@ def configure_structlog(*, verbose: bool = False) -> None:
     root = logging.getLogger()
     root.setLevel(level)
     for handler in list(root.handlers):
+        # Never touch pytest's LogCaptureHandler: it persists across the whole
+        # test session, and swapping its formatter to ProcessorFormatter breaks
+        # caplog assertions in every test that runs afterwards.
+        if handler.__class__.__module__.startswith("_pytest"):
+            continue
         handler.setFormatter(formatter)
 
     _CONFIGURED = True

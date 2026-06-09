@@ -293,7 +293,7 @@ class OperatingContext:
         )
 
     def sync_researcher_from_heartbeat(self) -> bool:
-        """Reconcile researcher flags with :func:`~core.runtime.heartbeat.is_research_host_alive`.
+        """Reconcile researcher flags with :func:`~core.runtime.heartbeat.is_research_host_operational`.
 
         Returns:
             True when the research host is considered available after sync.

@@ -47,6 +47,12 @@ async def test_run_invokes_scorer_not_grok(monkeypatch):
     run_research.assert_awaited_once_with(verbose=False, use_cadence=True)
 
 
+def _benign_token_cap_verdict():
+    from core.runtime.research_host_runtime import TokenCapVerdict
+
+    return TokenCapVerdict(usage=0.0, cap=100_000, pct=0.0, exceeded=False, warn=False)
+
+
 def test_main_mda_health_failure_exits(monkeypatch):
     from research import host
 
@@ -62,7 +68,14 @@ def test_main_mda_health_failure_exits(monkeypatch):
     dp = MagicMock()
     dp.get_quote.return_value = None
     monkeypatch.setattr("data.data_provider.get_data_provider", lambda: dp)
-    monkeypatch.setattr("core.config.RESEARCHER_MDA_HEALTH_CHECK_ENABLED", True)
+    # main() reads the flag from the reloaded ProfitConfig (env-driven), not
+    # the core.config module attr; and the token-cap probe must not raise
+    # (no Postgres in unit tests) or the whole boundary block is skipped.
+    monkeypatch.setenv("RESEARCHER_MDA_HEALTH_CHECK_ENABLED", "1")
+    monkeypatch.setattr(
+        "core.runtime.research_host_runtime.check_startup_token_cap",
+        _benign_token_cap_verdict,
+    )
 
     with pytest.raises(SystemExit) as exc:
         host.main()
@@ -84,13 +97,18 @@ def test_main_token_cap_exceeded_exits(monkeypatch):
     dp = MagicMock()
     dp.get_quote.return_value = {"last": 500.0}
     monkeypatch.setattr("data.data_provider.get_data_provider", lambda: dp)
-    monkeypatch.setattr("core.config.RESEARCHER_MDA_HEALTH_CHECK_ENABLED", True)
-    monkeypatch.setattr("core.config.RESEARCHER_DAILY_TOKEN_CAP", 100)
 
-    def _usage(_key, default=0.0):
-        return 150.0
+    # Patch the verdict seam directly: core.config attrs are re-assigned by
+    # get_profit_config().reload() inside main(), wiping module-attr patches.
+    def _exceeded_verdict():
+        from core.runtime.research_host_runtime import TokenCapVerdict
 
-    monkeypatch.setattr("memory.get_research_config", _usage)
+        return TokenCapVerdict(usage=150.0, cap=100, pct=150.0, exceeded=True, warn=False)
+
+    monkeypatch.setattr(
+        "core.runtime.research_host_runtime.check_startup_token_cap",
+        _exceeded_verdict,
+    )
 
     with pytest.raises(SystemExit) as exc:
         host.main()
